@@ -1,0 +1,94 @@
+name: Dependabot zusammenführen
+
+# Dependabot öffnet die Pull Requests, dieser Workflow schließt die, in denen
+# keine Entscheidung steckt. Ein gesammeltes Patch- oder Minor-Update, dessen
+# Prüfungen alle grün sind, wird hier zusammengeführt. Übrig bleibt nur, was
+# gelesen werden muss: eine neue Hauptversion oder ein roter Lauf.
+#
+# Der Auslöser ist `workflow_run` und nicht `pull_request`, und das ist der
+# ganze Kniff: Ein von Dependabot gestarteter Lauf bekommt ein Lesetoken und
+# kann nichts zusammenführen. `workflow_run` läuft danach, im Kontext des
+# Standardzweigs, mit dem Token des Repositorys.
+
+on:
+  workflow_run:
+    # Diese Liste ist nicht optional. Fehlt sie, ist die Datei ungültig, und
+    # ein ungültiger Workflow scheitert lautlos: Actions zeigt dann den
+    # Dateipfad statt des Namens oben an und löst nie aus.
+    workflows: [Prüfen]
+    types: [completed]
+
+# So wenig wie möglich: Zusammenführen braucht genau diese beiden Rechte.
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  zusammenfuehren:
+    name: Zusammenführen
+    # Die Entscheidung steckt im Zweignamen. Patch und Minor reisen in der
+    # Gruppe `safe` aus `dependabot.yml`, und Dependabot schreibt den
+    # Gruppennamen in den Zweig. Eine Hauptversion gehört zu keiner Gruppe,
+    # ihr Zweig passt hier also nie, und der Pull Request bleibt offen.
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/') &&
+      contains(github.event.workflow_run.head_branch, '/safe-')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Zusammenführen, sobald jede Prüfung auf dem Commit durch ist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+
+          # Dass ein Workflow fertig ist, sagt nichts über die anderen. Hier
+          # wird alles gezählt, was auf diesem Commit noch läuft oder nicht
+          # durchkam — dieser Job selbst ausgenommen.
+          offen=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs" \
+            --jq '[.check_runs[]
+                   | select(.name != "Zusammenführen")
+                   | select(.status != "completed"
+                            or (.conclusion != "success"
+                                and .conclusion != "neutral"
+                                and .conclusion != "skipped"))] | length')
+          if [ "$offen" -ne 0 ]; then
+            echo "$offen Prüfung(en) auf $SHA noch offen oder rot. Bleibt liegen."
+            exit 0
+          fi
+
+          nummer=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" \
+                     --state open --json number --jq '.[0].number // empty')
+          if [ -z "$nummer" ]; then
+            echo "Kein offener Pull Request zu $BRANCH."
+            exit 0
+          fi
+
+          if gh pr merge "$nummer" --repo "$GITHUB_REPOSITORY" --squash --delete-branch; then
+            echo "#$nummer zusammengeführt."
+            exit 0
+          fi
+
+          # Wird ein grüner Pull Request abgelehnt, fehlt dem Zweig fast immer
+          # der Stand von main, weil ein Zweigschutz ihn verlangt.
+          #
+          # Den Abschluss übernimmt dann GitHub selbst statt dieses Workflows.
+          # Auto-Merge führt zusammen, sobald die aufgefrischten Prüfungen
+          # durch sind, und hängt nicht daran, dass `workflow_run` ein zweites
+          # Mal auslöst — was es nicht immer tut, etwa wenn die neuen Läufe
+          # erst freigegeben werden mussten.
+          gh pr merge "$nummer" --repo "$GITHUB_REPOSITORY" --squash --delete-branch --auto || true
+
+          if gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$nummer/update-branch" --silent; then
+            echo "#$nummer auf den Stand gebracht. Auto-Merge erledigt den Rest."
+            exit 0
+          fi
+
+          # Veraltet und kollidierend. Eine Sperrdatei kann nur Dependabot neu
+          # bauen, also wird es darum gebeten; der neue Pull Request kommt
+          # denselben Weg zurück.
+          gh pr comment "$nummer" --repo "$GITHUB_REPOSITORY" --body "@dependabot recreate"
+          echo "#$nummer kollidiert mit dem Zielzweig. Dependabot soll ihn neu bauen."

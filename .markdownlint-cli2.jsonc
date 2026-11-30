@@ -52,6 +52,15 @@
     // Anker prüft stattdessen tools/check_content.py.
     "MD051": false,
 
+    // MD060 kam mit markdownlint-cli2 0.24 und verlangt Leerzeichen um die
+    // Striche der Trennzeile. Das waere harmlos - aber sein Auto-Fix greift in
+    // Zellen ein: aus "192.168.0|.23| -> |11000000..." macht er
+    // "192.168.0|.23|->|11000000...", also mitten in den Subnetting-Beispielen.
+    // Drei Stellen in docs/de/spickzettel/04-formeln.md kann er ausserdem gar
+    // nicht aufloesen. Eine Formatregel, die Inhalt veraendert und sich selbst
+    // nicht erfuellt, ist hier nichts wert.
+    "MD060": false,
+
     // Einheitliche Schreibweisen
     "MD004": { "style": "dash" },
     "MD049": { "style": "asterisk" },

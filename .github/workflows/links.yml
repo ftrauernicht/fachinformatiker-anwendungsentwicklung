@@ -57,15 +57,52 @@ jobs:
           fail: false
           output: lychee-report.md
 
+      # create-issue-from-file schreibt ein bestehendes Issue nur fort, wenn es
+      # dessen Nummer kennt. Ohne sie legt es bei jedem Lauf ein neues an - so
+      # standen hier sieben gleichlautende Issues offen. Also erst nachsehen,
+      # ob schon eines offen ist, und ihm den neuen Bericht anhaengen.
+      - name: Offenes Issue nachschlagen
+        id: offen
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          nummer=$(gh issue list \
+            --state open --label links --limit 100 \
+            --json number,title \
+            --jq '[.[] | select(.title == "Tote Links in der Sammlung")] | .[0].number // empty')
+          echo "nummer=${nummer}" >> "$GITHUB_OUTPUT"
+          if [ -n "$nummer" ]; then
+            echo "schreibe Issue #${nummer} fort"
+          else
+            echo "kein offenes Issue - ein neues entsteht nur, wenn Links fehlen"
+          fi
+
       - name: Issue anlegen oder fortschreiben
         if: steps.lychee.outputs.exit_code != 0 && github.event_name != 'pull_request'
         uses: peter-evans/create-issue-from-file@v5
         with:
           title: Tote Links in der Sammlung
           content-filepath: lychee-report.md
+          issue-number: ${{ steps.offen.outputs.nummer }}
           labels: |
             wartung
             links
+
+      # Ein Issue, das niemand schliesst, sagt nach der Reparatur das Gegenteil
+      # der Wahrheit. Tragen alle Links wieder, schliesst der Lauf es selbst.
+      - name: Issue schliessen, wenn alle Links wieder tragen
+        if: steps.lychee.outputs.exit_code == 0 && github.event_name != 'pull_request' && steps.offen.outputs.nummer != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          NUMMER: ${{ steps.offen.outputs.nummer }}
+        run: |
+          text="Dieser Lauf erreicht alle Links wieder. Schliesst sich selbst;"
+          text="$text bei neuen Fehlern schreibt der naechste Lauf dieses Issue fort."
+          gh issue close "$NUMMER" --reason completed --comment "$text"
 
       - name: Im Pull Request scheitern
         if: steps.lychee.outputs.exit_code != 0 && github.event_name == 'pull_request'

@@ -1,0 +1,53 @@
+name: Release
+
+# Erzeugt ein GitHub-Release, sobald ein Tag der Form vX.Y.Z geschoben wird:
+#
+#   git tag -a v1.1.0 -m "was sich geaendert hat" && git push origin v1.1.0
+#
+# Die Notizen stellt GitHub selbst aus den Pull Requests seit dem letzten Tag
+# zusammen. Das ist bewusst so: eine handgepflegte CHANGELOG-Datei veraltet,
+# die Pull-Request-Titel sind ohnehin da.
+#
+# Ein Tag, der nicht in `main` liegt, wird abgewiesen. Ein Release soll nichts
+# veroeffentlichen, was nie durch die Pruefungen gelaufen ist - und ein Tag auf
+# einem Seitenzweig ist genau das.
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Release aus dem Tag erzeugen
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Tag muss in main liegen
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          if git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD; then
+            echo "$GITHUB_REF_NAME liegt in main."
+          else
+            echo "::error::$GITHUB_REF_NAME zeigt auf einen Commit, der nicht in main liegt. Kein Release."
+            exit 1
+          fi
+
+      - name: Release anlegen
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes \
+            --verify-tag

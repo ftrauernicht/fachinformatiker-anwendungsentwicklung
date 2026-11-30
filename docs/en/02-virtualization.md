@@ -146,5 +146,5 @@ A hypervisor allows the simultaneous operation of multiple guest systems on a ho
 [^5]: <https://en.wikipedia.org/wiki/Hypervisor>
 [^6]: <https://en.wikipedia.org/wiki/Docker_(software)>
 [^7]: <https://docs.docker.com/engine/install/ubuntu/>
-[^8]: <https://docs.docker.com/get-started/docker-overview/>
-[^9]: <https://docs.docker.com/get-started/overview/>
+[^8]: <https://docs.docker.com/engine/>
+[^9]: <https://docs.docker.com/learn/content/what-is-a-container/>

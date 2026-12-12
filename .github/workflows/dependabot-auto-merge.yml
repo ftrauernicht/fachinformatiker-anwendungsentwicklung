@@ -26,15 +26,18 @@ permissions:
 jobs:
   zusammenfuehren:
     name: Zusammenführen
-    # Die Entscheidung steckt im Zweignamen. Patch und Minor reisen in der
-    # Gruppe `safe` aus `dependabot.yml`, und Dependabot schreibt den
-    # Gruppennamen in den Zweig. Eine Hauptversion gehört zu keiner Gruppe,
-    # ihr Zweig passt hier also nie, und der Pull Request bleibt offen.
+    # Jeder Dependabot-Zweig erreicht den Schritt unten, und dort fällt die
+    # Entscheidung. Hier stand früher `contains(head_branch, '/safe-')`: das
+    # ließ die gesammelten Patch- und Minor-Updates durch und hielt alles
+    # andere zurück — darunter ausgerechnet die eiligste Klasse. Ein
+    # Sicherheits-Update kommt NIE in einer Gruppe an, denn eine
+    # `groups`-Angabe ohne `applies-to` gilt nur für Versions-Updates. Der
+    # Pull Request, der eine hohe Schwachstelle schließt, wartete also auf
+    # einen Menschen, während harmlose Sammel-PRs von selbst durchgingen.
     if: >-
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'success' &&
-      startsWith(github.event.workflow_run.head_branch, 'dependabot/') &&
-      contains(github.event.workflow_run.head_branch, '/safe-')
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/')
     runs-on: ubuntu-latest
     steps:
       - name: Zusammenführen, sobald jede Prüfung auf dem Commit durch ist
@@ -66,6 +69,65 @@ jobs:
             echo "Kein offener Pull Request zu $BRANCH."
             exit 0
           fi
+
+          # Ein Sammel-PR nennt seine Gruppe im Zweig und keine Versionen im
+          # Titel — über ihn entscheidet der Zweigname. Alles andere ist ein
+          # einzelner Sprung, und darüber entscheidet der Titel: Dependabot
+          # schreibt "bump <paket> from <alt> to <neu>". Zusammengeführt wird
+          # nur, solange die erste Stelle gleich bleibt; eine Hauptversion
+          # wartet weiter auf einen Menschen — das war der Sinn des alten
+          # Filters und bleibt es hier.
+          case "$BRANCH" in
+            */safe-*)
+              echo "#$nummer ist ein Sammel-Update."
+              ;;
+            *)
+              titel=$(gh pr view "$nummer" --repo "$GITHUB_REPOSITORY" --json title --jq .title)
+              alt=$(printf '%s' "$titel" | sed -nE 's/^.*[Bb]ump .+ from ([^ ]+) to ([^ ]+)$/\1/p')
+              neu=$(printf '%s' "$titel" | sed -nE 's/^.*[Bb]ump .+ from ([^ ]+) to ([^ ]+)$/\2/p')
+              if [ -z "$alt" ] || [ -z "$neu" ]; then
+                echo "Kein Versionspaar in '$titel'. #$nummer bleibt für einen Menschen liegen."
+                exit 0
+              fi
+              alt=${alt#v}
+              neu=${neu#v}
+
+              # Eine Vorabfassung wird nie unbeaufsichtigt übernommen.
+              case "$neu" in
+                *-*)
+                  echo "#$nummer geht auf die Vorabfassung $neu. Bleibt für einen Menschen liegen."
+                  exit 0
+                  ;;
+              esac
+
+              erste_alt=${alt%%.*}
+              erste_neu=${neu%%.*}
+              case "$erste_alt$erste_neu" in
+                *[!0-9]*)
+                  echo "Versionen in '$titel' sind nicht numerisch. #$nummer bleibt liegen."
+                  exit 0
+                  ;;
+              esac
+              if [ "$erste_alt" != "$erste_neu" ]; then
+                echo "#$nummer hebt die Hauptversion ($alt -> $neu). Bleibt für einen Menschen liegen."
+                exit 0
+              fi
+
+              # Unter 1.0 ist die zweite Stelle die brechende: semver erlaubt
+              # 0.3.1 -> 0.4.0 als Bruch, obwohl die erste Stelle gleich bleibt.
+              if [ "$erste_alt" = "0" ]; then
+                zweite_alt=${alt#*.}
+                zweite_alt=${zweite_alt%%.*}
+                zweite_neu=${neu#*.}
+                zweite_neu=${zweite_neu%%.*}
+                if [ "$zweite_alt" != "$zweite_neu" ]; then
+                  echo "#$nummer ändert die zweite Stelle unter 1.0 ($alt -> $neu). Bleibt liegen."
+                  exit 0
+                fi
+              fi
+              echo "#$nummer bleibt innerhalb der Hauptversion $erste_alt ($alt -> $neu)."
+              ;;
+          esac
 
           if gh pr merge "$nummer" --repo "$GITHUB_REPOSITORY" --squash --delete-branch; then
             echo "#$nummer zusammengeführt."

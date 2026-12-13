@@ -60,6 +60,11 @@ jobs:
             echo "      erreichbar ist — die wöchentliche Linkprüfung sieht diese Quellen also nicht:"
             echo "      \`grep -rho 'https://www.gesetze-im-internet.de[^>]*' docs/ | sort -u\`"
             echo
+            echo "- [ ] Die Adressen auf bundesfinanzministerium.de oeffnen und pruefen, ob sie noch stimmen."
+            echo "      Auch dieser Host ist in \`.lycheeignore\` ausgenommen — er weist den Runner mit"
+            echo "      503 ab, antwortet von Hand aber in 0,35 Sekunden mit 200:"
+            echo "      \`grep -rho 'https://www.bundesfinanzministerium.de[^>]*' docs/ | sort -u\`"
+            echo
             echo "## Danach"
             echo
             echo "- [ ] \`Stand\`-Tabelle in \`docs/de/00-pruefung.md\` und \`docs/en/00-exam.md\` fortschreiben"

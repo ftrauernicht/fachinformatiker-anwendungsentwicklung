@@ -26,3 +26,19 @@
 # Jahr von Hand: Der Workflow stand.yml legt dafür ein Issue mit Checkliste an.
 ^https://www\.gesetze-im-internet\.de/
 
+# bundesfinanzministerium.de weist den GitHub-Runner mit 503 ab.
+# Von Hand kommt HTTP 200 in 0,35 Sekunden, mit und ohne Browser-Kennung; auf
+# dem Runner wird dieselbe Adresse mit "Rejected status code: 503 Service
+# Unavailable" abgewiesen, und zwar frisch geprueft und nicht aus dem
+# Zwischenspeicher. Davor steht `Server: myracloud` — dieselbe Bauart wie bei
+# gesetze-im-internet.de, also eine Sperre gegen die Adressbereiche der Runner
+# und kein toter Link.
+#
+# Die bequeme Alternative waere, 503 global zu akzeptieren. Das kauft Ruhe fuer
+# eine Adresse und blendet dafuer bei 1323 geprueften Adressen echte Ausfaelle
+# aus; der falsche Handel. Betroffen ist heute genau eine Seite, die
+# E-Rechnungs-FAQ in Kapitel 08 (de und en) — der Host steht trotzdem ganz
+# hier, weil die Ursache am Host haengt und nicht am Pfad. Die jaehrliche
+# Handpruefung in stand.yml listet die Adressen auf.
+^https://(www\.)?bundesfinanzministerium\.de/
+

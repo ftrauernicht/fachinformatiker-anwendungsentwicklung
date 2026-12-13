@@ -1,0 +1,100 @@
+name: Dependabot freigeben
+
+# Gibt Laeufe frei, die GitHub hinter seiner Freigabeschranke geparkt hat -
+# aber nur auf Dependabot-Zweigen, und nur wenn der Pull Request die
+# Workflow-Dateien in Ruhe laesst.
+#
+# Warum es das gibt: Am 02.12.2026 landeten Laeufe eines Dependabot-Zweigs in
+# `action_required`. Die Zusammenfuehr-Automatik kommt daran nicht vorbei, und
+# das zu Recht: sie verlangt die Schlussfolgerung `success`, und ein Lauf, der
+# nie ausgefuehrt wurde, belegt nichts. Der Pull Request blieb also liegen.
+# Dasselbe geschah in einem zweiten Repository, und beide Male musste ein
+# Mensch es bemerken und auf Freigeben klicken. In einem Fall wartete so ein
+# Fix fuer CVE-2026-105544 neun Tage.
+#
+# Dass `workflow_run` auch bei einer anderen Schlussfolgerung als `success`
+# feuert, ist gemessen und nicht angenommen. Am 07.12.2026 scheiterte ein
+# CI-Lauf auf `dependabot/npm_and_yarn/minimatch-11.0.10` um 08:53:58, und
+# fuenfzig Sekunden spaeter lief der Zusammenfuehr-Workflow an und sprang ab;
+# am selben Morgen um 05:32 noch einmal. `action_required` traegt denselben
+# Status `completed`, es feuert also dasselbe Ereignis. GitHub dokumentiert
+# das in keine Richtung und die Gemeinde widerspricht sich darueber - deshalb
+# steht die Messung hier und wird nicht geglaubt.
+#
+# Was das mit Absicht NICHT tut: einen Pull Request freigeben, der
+# `.github/workflows/**` anfasst. Freigeben heisst, genau den Workflow-Code
+# auszufuehren, den der Pull Request mitbringt, und ein Actions-Versionssprung
+# aendert eine Workflow-Datei. Das ist der eine Fall, fuer den die Schranke
+# wirklich da ist, und der bleibt bei einem Menschen.
+#
+# Zum Zuruecknehmen: diese Datei loeschen. Nichts haengt daran.
+
+on:
+  workflow_run:
+    workflows: [Prüfen]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  approve:
+    name: Den geparkten Lauf freigeben
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'action_required' &&
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      pull-requests: read
+    steps:
+      - name: Freigeben, sofern der Pull Request keinen Workflow aendert
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          LAUF: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+
+          nummer=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -z "$nummer" ]; then
+            echo "Kein offener Pull Request zu '$BRANCH'. Nichts freizugeben."
+            exit 0
+          fi
+
+          # Die Dateiliste geht erst auf die Platte und wird dann durchsucht,
+          # und das ist kein Stil. `set -o pipefail` und `grep -q` sind eine
+          # Falle: grep steigt beim ersten Treffer aus, und solange der
+          # Erzeuger noch schreibt, bekommt er SIGPIPE und endet mit 141 -
+          # pipefail wertet die Pipeline als gescheitert, das `if` laese einen
+          # TREFFER also als Fehlschlag und gaebe genau den Pull Request frei,
+          # der nicht freigegeben werden darf. Die gefaehrliche Richtung.
+          #
+          # Gemessen statt behauptet, denn der Unterschied zaehlt: bei EINER
+          # Zeile Ausgabe beisst sie NICHT (rc=0), bei 200 001 Zeilen mit
+          # Treffer in Zeile 1 sehr wohl (rc=141). Ein Dependabot-Pull-Request
+          # fasst eine Handvoll Dateien an, die Pipe wuerde hier heute also
+          # funktionieren - sie wuerde funktionieren, weil die Ausgabe klein
+          # ist. Eine Schranke, deren Richtigkeit davon abhaengt, wie viele
+          # Dateien ein Bot gerade angefasst hat, ist keine Schranke. Die
+          # Datei zu lesen kostet eine Zeile und haengt von nichts ab.
+          gh api --paginate "repos/$GH_REPO/pulls/$nummer/files" --jq '.[].filename' > dateien.txt
+          echo "#$nummer fasst $(wc -l < dateien.txt) Datei(en) an."
+
+          if grep -q '^\.github/workflows/' dateien.txt; then
+            echo "::notice::#$nummer aendert eine Workflow-Datei. Freigeben wuerde genau diesen Code ausfuehren - das bleibt bei einem Menschen."
+            grep '^\.github/workflows/' dateien.txt | sed 's/^/  /'
+            exit 0
+          fi
+
+          if gh api -X POST "repos/$GH_REPO/actions/runs/$LAUF/approve" >/dev/null 2>fehler.txt; then
+            echo "Lauf $LAUF fuer #$nummer freigegeben."
+          else
+            # Nicht verschluckt und nicht auf anderem Weg nachgereicht: wird
+            # die Freigabe abgelehnt, gehoert der Grund ins Protokoll und der
+            # Lauf einem Menschen. Der Wochenbericht in
+            # ftrauernicht/ftrauernicht fuehrt einen geparkten Lauf als Befund
+            # `Freigabe`, es faellt also nicht unter den Tisch.
+            echo "::warning::Freigabe von Lauf $LAUF abgelehnt: $(tr -d '\n' < fehler.txt | head -c 300)"
+          fi
